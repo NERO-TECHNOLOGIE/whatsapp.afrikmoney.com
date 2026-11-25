@@ -31,7 +31,9 @@ class HttpClient {
      */
     async request(method, endpoint, data = null, whatsappId = null, isFormData = false) {
         const url = `${this.baseURL}${endpoint}`;
-        const headers = {};
+        // The backend only accepts /afrik bot endpoints from callers holding the
+        // shared key (same key it uses to call this bot), so always send it.
+        const headers = this.botKeyHeaders();
 
         // Build auth header if a token is available
         if (whatsappId && this.tokens.has(whatsappId)) {
@@ -72,6 +74,11 @@ class HttpClient {
         }
     }
 
+    /** @returns {Object} Header proving to the backend that the caller is this bot. */
+    botKeyHeaders() {
+        return process.env.API_KEY ? { 'X-Bot-Key': process.env.API_KEY } : {};
+    }
+
     /**
      * Store an auth token for a given user.
      * @param {string} whatsappId
@@ -106,6 +113,7 @@ class HttpClient {
         try {
             const response = await axios.get(`${this.baseURL}/afrik/check-phone`, {
                 params: { telephone: '00000000' },
+                headers: this.botKeyHeaders(),
                 timeout: 5000
             });
             return { success: true, status: response.status };
