@@ -254,6 +254,7 @@ class GroupHandler extends BaseHandler {
         this.state.addData(sessionId, 'amount', amount);
         this.state.addData(sessionId, 'object', `Transfert vers @${targetIdShort}`);
         this.state.addData(sessionId, 'is_p2p', true);
+        this.state.addData(sessionId, 'beneficiary_phone', null);
         this.state.addData(sessionId, 'p2p_recipient_phone', targetIdShort);
         this.state.addData(sessionId, 'p2p_recipient_jid', targetJid);
         this.state.addData(sessionId, 'sender_jid', senderJid);
@@ -266,6 +267,7 @@ class GroupHandler extends BaseHandler {
         this.state.addData(sessionId, 'amount', amount);
         this.state.addData(sessionId, 'object', `Transfert vers @${targetIdShort}`);
         this.state.addData(sessionId, 'is_p2p', true);
+        this.state.addData(sessionId, 'beneficiary_phone', null);
         this.state.addData(sessionId, 'p2p_recipient_jid', targetJid);
         this.state.addData(sessionId, 'sender_jid', senderJid);
         this.state.addData(sessionId, 'merchant_code', 'P2P');

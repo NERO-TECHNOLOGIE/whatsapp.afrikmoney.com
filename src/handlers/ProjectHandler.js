@@ -54,6 +54,9 @@ class ProjectHandler extends BaseHandler {
      */
     async startProjectCreationFlow(sock, fullId, sessionId) {
         this.state.setState(sessionId, 'create_project', 'merchant_code');
+        // setState merges data: a beneficiary left by an earlier flow must not leak in.
+        this.state.addData(sessionId, 'beneficiary_phone', null);
+        this.state.addData(sessionId, 'company_code', null);
         const text = [
             '*Créer un nouveau projet de paiement*',
             '',
@@ -187,6 +190,7 @@ class ProjectHandler extends BaseHandler {
     async startPlanPaymentFlow(sock, fullId, sessionId) {
         const project = this.state.getData(sessionId, 'selected_project');
         this.state.addData(sessionId, 'merchant_code', project.company?.merchant_code);
+        this.state.addData(sessionId, 'beneficiary_phone', project.beneficiary_phone || null);
         this.state.addData(sessionId, 'merchant_id', project.company?.id);
         this.state.addData(sessionId, 'merchant_name', project.company?.name
             || (project.beneficiary_phone ? `Bénéficiaire ${project.beneficiary_phone}` : undefined));
@@ -265,6 +269,7 @@ class ProjectHandler extends BaseHandler {
         }
 
         try {
+            this.state.addData(sessionId, 'beneficiary_phone', null);
             const merchantInfo = await this.merchants.checkMerchant(text.trim());
             this.state.addData(sessionId, 'merchant_id', merchantInfo.id);
             this.state.addData(sessionId, 'merchant_name', merchantInfo.company_name);

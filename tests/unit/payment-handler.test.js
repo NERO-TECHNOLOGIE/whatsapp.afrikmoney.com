@@ -379,3 +379,95 @@ describe('PaymentHandler — confirmation step', () => {
         assert.equal(sent.length, 0);
     });
 });
+
+describe('PaymentHandler — paiement simple vers un numéro MTN (sans code marchand)', () => {
+    function start() {
+        const sessionId = uniquePhone();
+        const { sock, sent } = createMockSock();
+        const fullId = sessionId + '@s.whatsapp.net';
+        stateService.setState(sessionId, 'merchant_payment', 'code');
+        return { sessionId, sock, sent, fullId };
+    }
+
+    for (const bad of ['22967030967', '0167030967', '229016703096']) {
+        test(`refuse le format ${bad}`, async (t) => {
+            const { sessionId, sock, sent, fullId } = start();
+            const check = t.mock.method(merchantService, 'checkMerchant', async () => ({}));
+            await paymentHandler.handleMerchantPayment(sock, fullId, 'code', bad, fakeMsg(), sessionId);
+            assert.match(lastText(sent), /2290167030967/);
+            assert.equal(stateService.getCurrentStep(sessionId), 'code');
+            assert.equal(check.mock.callCount(), 0);
+        });
+    }
+
+    test('parcours complet : MTN seul, bénéficiaire envoyé à la place du code marchand', async (t) => {
+        const { sessionId, sock, sent, fullId } = start();
+        t.mock.method(authService, 'authenticate', async () => ({ num_mtn: '2290197000000' }));
+        let submitted = null;
+        t.mock.method(paymentService, 'submitMerchantPayment', async (p) => { submitted = p; return { success: true, data: { reference: 'R1' } }; });
+
+        await paymentHandler.handleMerchantPayment(sock, fullId, 'code', '2290167030967', fakeMsg(), sessionId);
+        assert.equal(stateService.getCurrentStep(sessionId), 'object');
+        await paymentHandler.handleMerchantPayment(sock, fullId, 'object', 'Loyer', fakeMsg(), sessionId);
+        await paymentHandler.handleMerchantPayment(sock, fullId, 'amount', '5000', fakeMsg(), sessionId);
+
+        const opMenu = JSON.stringify(sent[sent.length - 1].content);
+        assert.match(opMenu, /MTN/);
+        assert.doesNotMatch(opMenu, /FLOOZ|CELTIIS/);
+
+        await paymentHandler.handleMerchantPayment(sock, fullId, 'source', '1', fakeMsg(), sessionId);
+        assert.match(lastText(sent), /Bénéficiaire : \*?2290167030967/);
+        await paymentHandler.handleMerchantPayment(sock, fullId, 'confirmation', '1', fakeMsg({ isButtonClick: true }), sessionId);
+
+        assert.equal(submitted.beneficiary_phone, '2290167030967');
+        assert.equal(submitted.merchant_code, undefined);
+        assert.equal(submitted.source, 'MTN');
+        assert.match(submitted.idempotency_key, /^bot-[0-9a-f-]{36}$/);
+        stateService.clearState(sessionId);
+    });
+
+    test('un bénéficiaire resté en session ne détourne pas un paiement marchand suivant', async (t) => {
+        const { sessionId, sock, fullId } = start();
+        stateService.addData(sessionId, 'beneficiary_phone', '2290167030967');
+        stateService.addData(sessionId, 'payment_plan_id', 'old_plan');
+
+        await paymentHandler.startMerchantPaymentFlow(sock, fullId, sessionId);
+        assert.equal(stateService.getData(sessionId, 'beneficiary_phone'), null);
+        assert.equal(stateService.getData(sessionId, 'payment_plan_id'), null);
+    });
+});
+
+describe('PaymentHandler — idempotence', () => {
+    function seedConfirmState(sessionId) {
+        stateService.setState(sessionId, 'merchant_payment', 'confirmation', {
+            amount: 1000, merchant_code: 'S1', merchant_name: 'Shop', object: 'Test',
+            source: 'MTN', user_phone: '22990000002', merchant_phone: '22990000003',
+        });
+    }
+
+    test('re-confirmer le même récapitulatif renvoie la même clé ; un nouveau récapitulatif en crée une autre', async (t) => {
+        const sessionId = uniquePhone();
+        const { sock } = createMockSock();
+        seedConfirmState(sessionId);
+        await paymentHandler._sendPaymentSummary(sock, sessionId + '@s.whatsapp.net',
+            { ...stateService.getData(sessionId), net: 1000, fees: 30, total: 1030 }, sessionId);
+
+        const keys = [];
+        t.mock.method(paymentService, 'submitMerchantPayment', async (p) => {
+            keys.push(p.idempotency_key);
+            return keys.length === 1
+                ? { success: false, error: { message: 'timeout of 90000ms exceeded' } }
+                : { success: true, data: { reference: 'R2' } };
+        });
+
+        await paymentHandler.handleMerchantPayment(sock, sessionId + '@s.whatsapp.net', 'confirmation', '1', fakeMsg({ isButtonClick: true }), sessionId);
+        await paymentHandler.handleMerchantPayment(sock, sessionId + '@s.whatsapp.net', 'confirmation', '1', fakeMsg({ isButtonClick: true }), sessionId);
+        assert.equal(keys.length, 2);
+        assert.equal(keys[0], keys[1], 'un nouvel essai doit réutiliser la clé');
+
+        await paymentHandler._sendPaymentSummary(sock, sessionId + '@s.whatsapp.net',
+            { ...stateService.getData(sessionId), net: 1000, fees: 30, total: 1030 }, sessionId);
+        assert.notEqual(stateService.getData(sessionId, 'idempotency_key'), keys[0]);
+        stateService.clearState(sessionId);
+    });
+});

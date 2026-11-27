@@ -17,6 +17,9 @@ class PaymentHandler extends BaseHandler {
      */
     async startMerchantPaymentFlow(sock, fullId, sessionId) {
         this.state.setState(sessionId, 'merchant_payment', 'code');
+        // setState merges data: drop what an earlier payment left behind, or a
+        // stale beneficiary number would redirect this payment to it.
+        this._resetPaymentTarget(sessionId);
         const text = [
             "*Paiement d'un marchand*",
             '',
@@ -26,8 +29,11 @@ class PaymentHandler extends BaseHandler {
             "- Sur l'affiche *AfrikMoney* collée dans les locaux du marchand ;",
             '- Ou directement auprès du marchand ;',
             '',
+            "*Pas de code marchand ?* Entrez le *numéro MTN* de la personne à payer : l'argent lui sera envoyé automatiquement.",
+            '',
             'Tapez :',
             '- Le *code* du marchand',
+            '- Ou le *numéro MTN* au format *2290167030967*',
             '- *0* pour revenir au menu principal'
         ].join('\n');
         return this.sendMessage(sock, fullId, text);
@@ -68,8 +74,51 @@ class PaymentHandler extends BaseHandler {
 
     // ===== PRIVATE STEP HANDLERS =====
 
+    _resetPaymentTarget(sessionId) {
+        for (const key of ['beneficiary_phone', 'available_operators', 'payment_plan_id', 'idempotency_key', 'merchant_code', 'is_p2p', 'p2p_recipient_phone']) {
+            this.state.addData(sessionId, key, null);
+        }
+    }
+
     async _handleCodeStep(sock, fullId, text, sessionId) {
+        // Merchant codes are 6–8 digits; anything longer, or starting with 229, is
+        // the MTN number of the person to pay — accepted only as 2290167030967.
+        const digits = text.trim().replace(/[\s.+-]/g, '');
+        const looksLikePhone = /^\d+$/.test(digits) && (digits.length > 8 || digits.startsWith('229'));
+
+        if (looksLikePhone) {
+            if (!/^22901\d{8}$/.test(digits)) {
+                return this.sendMessage(sock, fullId, [
+                    '❌ *Numéro invalide*',
+                    '',
+                    'Entrez le numéro *MTN* de la personne à payer au format :',
+                    '*2290167030967*',
+                    '',
+                    '(229 + 01 + les 8 chiffres, sans espace)',
+                    '',
+                    'Tapez :',
+                    '- Le *code* du marchand ou le *numéro MTN*',
+                    '- *0* pour revenir au menu principal'
+                ].join('\n'));
+            }
+            this.state.addData(sessionId, 'beneficiary_phone', digits);
+            this.state.addData(sessionId, 'merchant_name', `Bénéficiaire ${digits}`);
+            this.state.addData(sessionId, 'available_operators', ['mtn_bj']);
+            this.state.setState(sessionId, 'merchant_payment', 'object');
+            return this.sendMessage(sock, fullId, [
+                `*Bénéficiaire : ${digits}* (MTN)`,
+                '',
+                "L'argent lui sera envoyé automatiquement dès votre paiement validé.",
+                '⚠️ Vérifiez bien le numéro : un envoi vers un mauvais numéro ne peut pas être annulé.',
+                '',
+                'Tapez :',
+                '- Le *motif* du paiement',
+                '- *0* pour revenir au menu principal'
+            ].join('\n'));
+        }
+
         try {
+            this._resetPaymentTarget(sessionId);
             const merchantInfo = await this.merchants.checkMerchant(text.trim());
             this.state.addData(sessionId, 'merchant_code', text.trim());
             this.state.addData(sessionId, 'merchant_id', merchantInfo.id);
@@ -237,14 +286,19 @@ class PaymentHandler extends BaseHandler {
             // Go back to operator selection (after payment failure)
             this.state.setState(sessionId, 'merchant_payment', 'source');
             const data = this.state.getData(sessionId);
+            const mtnOnly = !!data.beneficiary_phone || (data.available_operators || []).join() === 'mtn_bj';
             return this.sendNativeFlowMessage(
                 sock, fullId,
-                '*Choix du moyen de paiement*\n\nSélectionnez un autre opérateur Mobile Money :',
+                mtnOnly
+                    ? '*Nouvelle tentative*\n\nCe paiement se fait uniquement par *MTN Mobile Money* :'
+                    : '*Choix du moyen de paiement*\n\nSélectionnez un autre opérateur Mobile Money :',
                 `Montant : ${data.amount} FCFA`,
                 [
                     { label: '🟡 MTN MOBILE MONEY', id: '1' },
-                    { label: '🔵 FLOOZ (Moov)', id: '2' },
-                    { label: '🟢 CELTIIS CASH', id: '3' },
+                    ...(mtnOnly ? [] : [
+                        { label: '🔵 FLOOZ (Moov)', id: '2' },
+                        { label: '🟢 CELTIIS CASH', id: '3' },
+                    ]),
                     { label: '🏠 Menu principal', id: '0' },
                 ]
             );
@@ -282,10 +336,14 @@ class PaymentHandler extends BaseHandler {
                     recipient_phone: recipientPhone,
                     source: finalData.source || 'MTN',
                     payer_phone: payerPhone,
-                    object: finalData.object
+                    object: finalData.object,
+                    idempotency_key: finalData.idempotency_key
                 }, userId)
                 : await this.payments.submitMerchantPayment({
-                    merchant_code: finalData.merchant_code,
+                    ...(finalData.beneficiary_phone
+                        ? { beneficiary_phone: finalData.beneficiary_phone }
+                        : { merchant_code: finalData.merchant_code }),
+                    idempotency_key: finalData.idempotency_key,
                     amount: parseInt(finalData.amount),
                     object: finalData.object,
                     source: finalData.source || 'MTN',

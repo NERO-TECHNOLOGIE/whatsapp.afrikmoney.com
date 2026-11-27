@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { randomUUID } from 'crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import stateService from '../services/StateService.js';
@@ -224,6 +225,12 @@ class BaseHandler {
      * @param {Object|null} quoted - Optional quoted message for context
      */
     async _sendPaymentSummary(sock, fullId, data, sessionId, quoted = null) {
+        // One idempotency key per summary shown: pressing "Confirmer" twice, or
+        // again after a timeout, replays the same payment on the API instead of
+        // sending a second MTN request. A new summary (other operator, new
+        // amount) is a new payment, hence a new key.
+        this.state.addData(sessionId, 'idempotency_key', `bot-${randomUUID()}`);
+
         const operatorLabel = data.source === 'MTN' ? 'MTN MoMo'
             : (data.source === 'Moov' ? 'Moov Money' : 'Celtiis Cash');
 
@@ -239,7 +246,9 @@ class BaseHandler {
         const detailLines = [
             data.is_p2p
                 ? `Transfert → ${data.p2p_recipient_phone}`
-                : `Marchand : ${data.merchant_name} (${data.merchant_code})`,
+                : data.beneficiary_phone
+                    ? `Bénéficiaire : ${data.beneficiary_phone} (MTN)`
+                    : `Marchand : ${data.merchant_name} (${data.merchant_code})`,
             `Motif : ${data.object}`,
             `Net : ${data.net} FCFA  |  Frais : ${data.fees} FCFA`,
             ...(penaltyLine ? [penaltyLine] : []),
@@ -270,7 +279,9 @@ class BaseHandler {
                 '',
                 data.is_p2p
                     ? `Type : *Transfert d'argent*\nNuméro : *${data.p2p_recipient_phone}*`
-                    : `Destinataire : *${data.merchant_name}*\nCode : *${data.merchant_code}*`,
+                    : data.beneficiary_phone
+                        ? `Bénéficiaire : *${data.beneficiary_phone}* (MTN)`
+                        : `Destinataire : *${data.merchant_name}*\nCode : *${data.merchant_code}*`,
                 `Motif : *${data.object}*`,
                 '───────────────',
                 `Montant Net : *${data.net} FCFA*`,
