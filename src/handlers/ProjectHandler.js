@@ -63,8 +63,11 @@ class ProjectHandler extends BaseHandler {
             "- Sur l'affiche *AfrikMoney* collée dans les locaux du marchand ;",
             '- Ou directement auprès du marchand ;',
             '',
+            "*Pas de code marchand ?* Entrez le *numéro MTN* de la personne à payer : chaque versement lui sera envoyé automatiquement.",
+            '',
             'Tapez :',
             '- Le *code* du marchand',
+            '- Ou le *numéro MTN* au format *2290167030967*',
             '- *0* pour revenir au menu principal'
         ].join('\n');
         return this.sendMessage(sock, fullId, text);
@@ -82,6 +85,9 @@ class ProjectHandler extends BaseHandler {
                 return this._handleServiceStep(sock, fullId, text, sessionId);
 
             case 'name':
+                if (!text.trim()) {
+                    return this.sendMessage(sock, fullId, 'Le motif ne peut pas être vide. Réessayez :');
+                }
                 this.state.addData(sessionId, 'name', text.trim());
                 this.state.setState(sessionId, 'create_project', 'target');
                 return this.sendMessage(sock, fullId, "Tapez :\n- Le *montant total* que vous souhaitez payer au final (en FCFA)\n- *0* pour revenir au menu principal\n\n⚠️ *Important* : N\'ajoutez pas d\'espace ni de symbole.");
@@ -130,7 +136,9 @@ class ProjectHandler extends BaseHandler {
 
         let text = '*Détail du projet*\n';
         text += `Client : *${project.client_name}*\n`;
-        text += `Marchand : *${project.company?.name || 'N/A'}*\n`;
+        text += project.beneficiary_phone
+            ? `Bénéficiaire : *${project.beneficiary_phone}* (MTN)\n`
+            : `Marchand : *${project.company?.name || 'N/A'}*\n`;
         text += `Objet : *${project.description || project.subject}*\n`;
         text += `Progression : *${project.current_amount}* / *${project.target_amount} FCFA*\n`;
         text += `${bar} *${progress.toFixed(0)}%*\n`;
@@ -180,7 +188,8 @@ class ProjectHandler extends BaseHandler {
         const project = this.state.getData(sessionId, 'selected_project');
         this.state.addData(sessionId, 'merchant_code', project.company?.merchant_code);
         this.state.addData(sessionId, 'merchant_id', project.company?.id);
-        this.state.addData(sessionId, 'merchant_name', project.company?.name);
+        this.state.addData(sessionId, 'merchant_name', project.company?.name
+            || (project.beneficiary_phone ? `Bénéficiaire ${project.beneficiary_phone}` : undefined));
         this.state.addData(sessionId, 'merchant_phone', project.company?.merchant_phone);
         this.state.addData(sessionId, 'amount', project.amount);
         this.state.addData(sessionId, 'object', `Echeance Projet: ${project.name}`);
@@ -189,6 +198,21 @@ class ProjectHandler extends BaseHandler {
         this.state.addData(sessionId, 'overdue_installments_count', Number(project.overdue_installments_count) || 0);
 
         this.state.setState(sessionId, 'merchant_payment', 'source');
+
+        // Plan vers un bénéficiaire : reversé par MTN, donc payé par MTN uniquement.
+        if (project.beneficiary_phone) {
+            this.state.addData(sessionId, 'available_operators', ['mtn_bj']);
+            return this.sendNativeFlowMessage(
+                sock, fullId,
+                `*Paiement de l'échéance*\n\nMontant : *${project.amount} FCFA*\nBénéficiaire : *${project.beneficiary_phone}*\n\nCe plan se paie uniquement par *MTN Mobile Money*.`,
+                `Projet : ${project.name}`,
+                [
+                    { label: '🟡 MTN MOBILE MONEY', id: '1' },
+                    { label: '🏠 Menu principal', id: '0' },
+                ]
+            );
+        }
+
         return this.sendNativeFlowMessage(
             sock, fullId,
             `*Choix de l'opérateur*\n\nChoisissez votre opérateur pour payer l'échéance de *${project.amount} FCFA* :`,
@@ -205,6 +229,41 @@ class ProjectHandler extends BaseHandler {
     // ===== PRIVATE STEP HANDLERS =====
 
     async _handleMerchantCodeStep(sock, fullId, text, sessionId) {
+        // Merchant codes are 6–8 digits; anything longer, or starting with 229, is
+        // a beneficiary's MTN number — accepted only as 2290167030967.
+        const digits = text.trim().replace(/[\s.+-]/g, '');
+        const looksLikePhone = /^\d+$/.test(digits) && (digits.length > 8 || digits.startsWith('229'));
+
+        if (looksLikePhone) {
+            if (!/^22901\d{8}$/.test(digits)) {
+                return this.sendMessage(sock, fullId, [
+                    '❌ *Numéro invalide*',
+                    '',
+                    'Entrez le numéro *MTN* du bénéficiaire au format :',
+                    '*2290167030967*',
+                    '',
+                    '(229 + 01 + les 8 chiffres, sans espace)',
+                    '',
+                    'Tapez :',
+                    '- Le *code* du marchand ou le *numéro MTN*',
+                    '- *0* pour revenir au menu principal'
+                ].join('\n'));
+            }
+            this.state.addData(sessionId, 'beneficiary_phone', digits);
+            this.state.addData(sessionId, 'merchant_name', `Bénéficiaire ${digits}`);
+            this.state.setState(sessionId, 'create_project', 'name');
+            return this.sendMessage(sock, fullId, [
+                `*Bénéficiaire : ${digits}* (MTN)`,
+                '',
+                'Chaque versement de ce plan sera envoyé automatiquement sur ce numéro.',
+                '⚠️ Vérifiez bien le numéro : un envoi vers un mauvais numéro ne peut pas être annulé.',
+                '',
+                'Tapez :',
+                '- Le *motif* du plan (ex : Loyer, Scolarité, Tontine…)',
+                '- *0* pour revenir au menu principal'
+            ].join('\n'));
+        }
+
         try {
             const merchantInfo = await this.merchants.checkMerchant(text.trim());
             this.state.addData(sessionId, 'merchant_id', merchantInfo.id);
@@ -307,13 +366,16 @@ class ProjectHandler extends BaseHandler {
                 is_personal: 0,
                 reminder_method: 'whatsapp',
                 company_code: projectData.company_code,
+                ...(projectData.beneficiary_phone && { beneficiary_phone: projectData.beneficiary_phone }),
                 subject: projectData.name
             }, userId);
 
             const freqLabels = { daily: 'Quotidienne', weekly: 'Hebdomadaire', monthly: 'Mensuelle', yearly: 'Annuelle' };
             let successText = `*Projet créé avec succès !*\n\n`;
             successText += `Projet : *${projectData.name}*\n`;
-            successText += `Marchand : *${projectData.merchant_name}*\n`;
+            successText += projectData.beneficiary_phone
+                ? `Bénéficiaire : *${projectData.beneficiary_phone}* (MTN)\n`
+                : `Marchand : *${projectData.merchant_name}*\n`;
             successText += `Objectif : *${projectData.target_amount} FCFA*\n`;
             successText += `Fréquence : *${freqLabels[projectData.frequency] || projectData.frequency}*\n`;
             successText += `Versement : *${projectData.amount} FCFA*\n`;
@@ -328,6 +390,7 @@ class ProjectHandler extends BaseHandler {
                 current_amount: 0,
                 target_amount: projectData.target_amount,
                 amount: projectData.amount,
+                beneficiary_phone: projectData.beneficiary_phone || null,
                 company: {
                     merchant_code: projectData.company_code,
                     id: projectData.merchant_id,
@@ -390,7 +453,9 @@ class ProjectHandler extends BaseHandler {
         const fees = this._calculateFees(data.amount);
         let recap = `*Récapitulatif du projet*\n\n`;
         recap += `Service : *${data.name}*\n`;
-        recap += `Marchand : *${data.merchant_name}*\n`;
+        recap += data.beneficiary_phone
+            ? `Bénéficiaire : *${data.beneficiary_phone}* (MTN, reçoit chaque versement)\n`
+            : `Marchand : *${data.merchant_name}*\n`;
         recap += `Montant total : *${data.target_amount} FCFA*\n`;
         recap += `Fréquence : *${fc.display}*\n`;
         recap += `Versement : *${fees.total} FCFA* (${fees.net} + ${fees.fees} frais)\n`;
