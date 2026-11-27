@@ -394,7 +394,7 @@ describe('PaymentHandler — paiement simple vers un numéro MTN (sans code marc
             const { sessionId, sock, sent, fullId } = start();
             const check = t.mock.method(merchantService, 'checkMerchant', async () => ({}));
             await paymentHandler.handleMerchantPayment(sock, fullId, 'code', bad, fakeMsg(), sessionId);
-            assert.match(lastText(sent), /2290167030967/);
+            assert.match(lastText(sent), /22901XXXXXXXX/);
             assert.equal(stateService.getCurrentStep(sessionId), 'code');
             assert.equal(check.mock.callCount(), 0);
         });
@@ -406,7 +406,7 @@ describe('PaymentHandler — paiement simple vers un numéro MTN (sans code marc
         let submitted = null;
         t.mock.method(paymentService, 'submitMerchantPayment', async (p) => { submitted = p; return { success: true, data: { reference: 'R1' } }; });
 
-        await paymentHandler.handleMerchantPayment(sock, fullId, 'code', '2290167030967', fakeMsg(), sessionId);
+        await paymentHandler.handleMerchantPayment(sock, fullId, 'code', '2290100000001', fakeMsg(), sessionId);
         assert.equal(stateService.getCurrentStep(sessionId), 'object');
         await paymentHandler.handleMerchantPayment(sock, fullId, 'object', 'Loyer', fakeMsg(), sessionId);
         await paymentHandler.handleMerchantPayment(sock, fullId, 'amount', '5000', fakeMsg(), sessionId);
@@ -416,10 +416,10 @@ describe('PaymentHandler — paiement simple vers un numéro MTN (sans code marc
         assert.doesNotMatch(opMenu, /FLOOZ|CELTIIS/);
 
         await paymentHandler.handleMerchantPayment(sock, fullId, 'source', '1', fakeMsg(), sessionId);
-        assert.match(lastText(sent), /Bénéficiaire : \*?2290167030967/);
+        assert.match(lastText(sent), /Bénéficiaire : \*?2290100000001/);
         await paymentHandler.handleMerchantPayment(sock, fullId, 'confirmation', '1', fakeMsg({ isButtonClick: true }), sessionId);
 
-        assert.equal(submitted.beneficiary_phone, '2290167030967');
+        assert.equal(submitted.beneficiary_phone, '2290100000001');
         assert.equal(submitted.merchant_code, undefined);
         assert.equal(submitted.source, 'MTN');
         assert.match(submitted.idempotency_key, /^bot-[0-9a-f-]{36}$/);
@@ -428,7 +428,7 @@ describe('PaymentHandler — paiement simple vers un numéro MTN (sans code marc
 
     test('un bénéficiaire resté en session ne détourne pas un paiement marchand suivant', async (t) => {
         const { sessionId, sock, fullId } = start();
-        stateService.addData(sessionId, 'beneficiary_phone', '2290167030967');
+        stateService.addData(sessionId, 'beneficiary_phone', '2290100000001');
         stateService.addData(sessionId, 'payment_plan_id', 'old_plan');
 
         await paymentHandler.startMerchantPaymentFlow(sock, fullId, sessionId);

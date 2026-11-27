@@ -33,7 +33,7 @@ class PaymentHandler extends BaseHandler {
             '',
             'Tapez :',
             '- Le *code* du marchand',
-            '- Ou le *numéro MTN* au format *2290167030967*',
+            '- Ou le *numéro MTN* au format *22901XXXXXXXX*',
             '- *0* pour revenir au menu principal'
         ].join('\n');
         return this.sendMessage(sock, fullId, text);
@@ -82,7 +82,7 @@ class PaymentHandler extends BaseHandler {
 
     async _handleCodeStep(sock, fullId, text, sessionId) {
         // Merchant codes are 6–8 digits; anything longer, or starting with 229, is
-        // the MTN number of the person to pay — accepted only as 2290167030967.
+        // the MTN number of the person to pay — accepted only as 22901XXXXXXXX.
         const digits = text.trim().replace(/[\s.+-]/g, '');
         const looksLikePhone = /^\d+$/.test(digits) && (digits.length > 8 || digits.startsWith('229'));
 
@@ -92,7 +92,7 @@ class PaymentHandler extends BaseHandler {
                     '❌ *Numéro invalide*',
                     '',
                     'Entrez le numéro *MTN* de la personne à payer au format :',
-                    '*2290167030967*',
+                    '*22901XXXXXXXX*',
                     '',
                     '(229 + 01 + les 8 chiffres, sans espace)',
                     '',

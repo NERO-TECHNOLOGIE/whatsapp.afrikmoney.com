@@ -345,29 +345,29 @@ describe('ProjectHandler — plan vers un bénéficiaire (numéro MTN, sans comp
         return { sessionId, sock, sent, fullId };
     }
 
-    for (const bad of ['22967030967', '0167030967', '229016703096', '22901670309670']) {
+    for (const bad of ['22967030967', '0167030967', '229016703096', '22901000000010']) {
         test(`refuse le format ${bad} et reste sur l'étape`, async (t) => {
             const { sessionId, sock, sent, fullId } = start();
             const check = t.mock.method(merchantService, 'checkMerchant', async () => ({}));
 
             await projectHandler.handleProjectCreation(sock, fullId, 'merchant_code', bad, sessionId);
 
-            assert.match(lastText(sent), /2290167030967/);
+            assert.match(lastText(sent), /22901XXXXXXXX/);
             assert.equal(stateService.getCurrentStep(sessionId), 'merchant_code');
             assert.equal(stateService.getData(sessionId, 'beneficiary_phone'), null);
             assert.equal(check.mock.callCount(), 0, 'un numéro ne doit pas être cherché comme code marchand');
         });
     }
 
-    test('accepte 2290167030967 (espaces tolérés), sans appeler checkMerchant', async (t) => {
+    test('accepte 2290100000001 (espaces tolérés), sans appeler checkMerchant', async (t) => {
         const { sessionId, sock, sent, fullId } = start();
         const check = t.mock.method(merchantService, 'checkMerchant', async () => ({}));
 
-        await projectHandler.handleProjectCreation(sock, fullId, 'merchant_code', '229 01 67 03 09 67', sessionId);
+        await projectHandler.handleProjectCreation(sock, fullId, 'merchant_code', '229 01 00 00 00 01', sessionId);
 
-        assert.equal(stateService.getData(sessionId, 'beneficiary_phone'), '2290167030967');
+        assert.equal(stateService.getData(sessionId, 'beneficiary_phone'), '2290100000001');
         assert.equal(stateService.getCurrentStep(sessionId), 'name');
-        assert.match(lastText(sent), /Bénéficiaire : 2290167030967/);
+        assert.match(lastText(sent), /Bénéficiaire : 2290100000001/);
         assert.equal(check.mock.callCount(), 0);
     });
 
@@ -387,16 +387,16 @@ describe('ProjectHandler — plan vers un bénéficiaire (numéro MTN, sans comp
         const { sessionId, sock, sent, fullId } = start();
         const create = t.mock.method(projectService, 'createProject', async () => ({ data: { id: 'plan_1' } }));
 
-        await projectHandler.handleProjectCreation(sock, fullId, 'merchant_code', '2290167030967', sessionId);
+        await projectHandler.handleProjectCreation(sock, fullId, 'merchant_code', '2290100000001', sessionId);
         await projectHandler.handleProjectCreation(sock, fullId, 'name', 'Loyer', sessionId);
         await projectHandler.handleProjectCreation(sock, fullId, 'target', '30000', sessionId);
         await projectHandler.handleProjectCreation(sock, fullId, 'frequency', '3', sessionId);
         await projectHandler.handleProjectCreation(sock, fullId, 'installment', '10000', sessionId);
-        assert.match(lastText(sent), /Bénéficiaire : \*2290167030967\*/);
+        assert.match(lastText(sent), /Bénéficiaire : \*2290100000001\*/);
         await projectHandler.handleProjectCreation(sock, fullId, 'confirmation', '1', sessionId);
 
         const payload = create.mock.calls[0].arguments[0];
-        assert.equal(payload.beneficiary_phone, '2290167030967');
+        assert.equal(payload.beneficiary_phone, '2290100000001');
         assert.equal(payload.company_code, undefined);
         assert.equal(payload.target_amount, 30000);
     });
@@ -406,7 +406,7 @@ describe('ProjectHandler — plan vers un bénéficiaire (numéro MTN, sans comp
         stateService.setState(sessionId, 'project_details', 'options');
         stateService.addData(sessionId, 'selected_project', {
             id: 'plan_1', name: 'Loyer', amount: 10000, current_amount: 0, target_amount: 30000,
-            beneficiary_phone: '2290167030967', company: null
+            beneficiary_phone: '2290100000001', company: null
         });
 
         await projectHandler.handleProjectDetails(sock, fullId, '1', sessionId);
@@ -414,6 +414,6 @@ describe('ProjectHandler — plan vers un bénéficiaire (numéro MTN, sans comp
         const text = lastText(sent);
         assert.match(text, /uniquement par \*MTN/);
         assert.doesNotMatch(JSON.stringify(sent[sent.length - 1].content), /FLOOZ|CELTIIS/);
-        assert.equal(stateService.getData(sessionId, 'merchant_name'), 'Bénéficiaire 2290167030967');
+        assert.equal(stateService.getData(sessionId, 'merchant_name'), 'Bénéficiaire 2290100000001');
     });
 });
