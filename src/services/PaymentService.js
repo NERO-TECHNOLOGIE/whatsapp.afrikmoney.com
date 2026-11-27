@@ -6,6 +6,13 @@ import httpClient from './http/HttpClient.js';
  * Single Responsibility: Merchant payments, P2P transfers, and status polling.
  * Does NOT handle authentication — that belongs to AuthService.
  */
+/**
+ * Payment initiation waits on MTN (token + request-to-pay, up to ~80 s on the
+ * API side). Giving up earlier shows the payer an error while the MTN prompt
+ * still reaches their phone — and invites a second, duplicate payment.
+ */
+const PAYMENT_INIT_TIMEOUT_MS = 90000;
+
 class PaymentService {
 
     /**
@@ -16,7 +23,7 @@ class PaymentService {
      * @returns {Promise<{success: boolean, data?: any, error?: any}>}
      */
     async submitMerchantPayment(data, whatsappId) {
-        return httpClient.request('POST', '/afrik/payments/merchant', data, whatsappId);
+        return httpClient.request('POST', '/afrik/payments/merchant', data, whatsappId, false, { timeout: PAYMENT_INIT_TIMEOUT_MS });
     }
 
     /**
@@ -27,7 +34,7 @@ class PaymentService {
      * @returns {Promise<{success: boolean, data?: any, error?: any}>}
      */
     async submitP2P(data, whatsappId) {
-        return httpClient.request('POST', '/afrik/payments/p2p', data, whatsappId);
+        return httpClient.request('POST', '/afrik/payments/p2p', data, whatsappId, false, { timeout: PAYMENT_INIT_TIMEOUT_MS });
     }
 
     /**

@@ -27,9 +27,10 @@ class HttpClient {
      * @param {Object|FormData|null} data - Request body
      * @param {string|null} whatsappId - User identifier for token lookup
      * @param {boolean} isFormData - Whether data is a FormData instance
+     * @param {{timeout?: number}} options - timeout in ms (default 20 s)
      * @returns {Promise<{success: boolean, data?: any, error?: any, status?: number}>}
      */
-    async request(method, endpoint, data = null, whatsappId = null, isFormData = false) {
+    async request(method, endpoint, data = null, whatsappId = null, isFormData = false, options = {}) {
         const url = `${this.baseURL}${endpoint}`;
         // The backend only accepts /afrik bot endpoints from callers holding the
         // shared key (same key it uses to call this bot), so always send it.
@@ -50,7 +51,7 @@ class HttpClient {
         try {
             // Timeout explicite : sans lui, une requête backend qui pend fige la
             // boucle de polling du bot (elle ne réessaie qu'à la fin de la requête).
-            const response = await axios({ method, url, headers, timeout: 20000, ...(data && { data }) });
+            const response = await axios({ method, url, headers, timeout: options.timeout ?? 20000, ...(data && { data }) });
             return { success: true, data: response.data };
         } catch (error) {
             const errorMsg = error.response?.data?.message || error.message;
