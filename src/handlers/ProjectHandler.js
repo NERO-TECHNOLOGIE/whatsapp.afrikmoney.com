@@ -274,14 +274,13 @@ class ProjectHandler extends BaseHandler {
                 this.state.addData(sessionId, 'cached_services', merchantInfo.services);
                 this.state.setState(sessionId, 'create_project', 'service');
 
-                let serviceList = `*${merchantInfo.company_name}*\n`;
-                serviceList += '_Services disponibles_\n';
-                serviceList += 'Choisissez le service pour lequel vous souhaitez créer un projet :\n\n';
-                merchantInfo.services.forEach((s, i) => {
-                    serviceList += `*${i + 1}*- ${s.name}\n`;
-                });
-                serviceList += '\nTapez :\n- Le *numéro* du service choisi\n- *0* pour revenir au menu principal';
-                return this.sendMessage(sock, fullId, serviceList);
+                return this.sendListMessage(
+                    sock, fullId,
+                    `*Marchand confirmé*\n*${merchantInfo.company_name}*\n\nPour quel service souhaitez-vous créer un projet ?`,
+                    'AfrikMoney',
+                    'Choisir un service',
+                    merchantInfo.services.map((s, i) => ({ label: s.name, id: String(i + 1) }))
+                );
             } else {
                 this.state.clearState(sessionId);
                 return this.sendNativeFlowMessage(
@@ -318,8 +317,19 @@ class ProjectHandler extends BaseHandler {
         }
         this.state.addData(sessionId, 'target_amount', totalAmount);
         this.state.setState(sessionId, 'create_project', 'frequency');
-        const freqText = '*Fréquence de paiement*\n\nÀ quelle fréquence souhaitez-vous effectuer vos paiements ?\n\n1- *Quotidien* (chaque jour)\n2- *Hebdomadaire* (chaque semaine)\n3- *Mensuel* (chaque mois)\n4- *Annuel* (une fois par an)\n\nTapez :\n- Le *numéro* correspondant à votre choix\n- *0* pour revenir au menu principal';
-        return this.sendMessage(sock, fullId, freqText);
+        return this.sendListMessage(
+            sock, fullId,
+            '*Fréquence de paiement*\n\nÀ quelle fréquence souhaitez-vous effectuer vos paiements ?',
+            `Montant total : ${totalAmount} FCFA`,
+            'Choisir la fréquence',
+            [
+                { label: 'Quotidien',    id: '1', description: 'Chaque jour' },
+                { label: 'Hebdomadaire', id: '2', description: 'Chaque semaine' },
+                { label: 'Mensuel',      id: '3', description: 'Chaque mois' },
+                { label: 'Annuel',       id: '4', description: 'Une fois par an' },
+                { label: 'Menu principal', id: '0', description: 'Annuler la création' },
+            ]
+        );
     }
 
     async _handleFrequencyStep(sock, fullId, text, sessionId) {
@@ -343,7 +353,15 @@ class ProjectHandler extends BaseHandler {
         this.state.addData(sessionId, 'amount', installment);
         const recap = this._generateProjectRecap(sessionId);
         this.state.setState(sessionId, 'create_project', 'confirmation');
-        return this.sendMessage(sock, fullId, recap);
+        return this.sendNativeFlowMessage(
+            sock, fullId,
+            recap,
+            'Vérifiez attentivement avant de confirmer.',
+            [
+                { label: '✅ Confirmer la création', id: '1' },
+                { label: '🏠 Menu principal',        id: '0' },
+            ]
+        );
     }
 
     async _handleConfirmationStep(sock, fullId, text, sessionId) {
@@ -472,9 +490,7 @@ class ProjectHandler extends BaseHandler {
             recap += `• ${new Date(item.date).toLocaleDateString('fr-FR')} → ${item.amount} FCFA\n`;
         });
 
-        recap += `───────────────\n`;
-        recap += `_Vérifiez attentivement les informations avant de confirmer._\n\n`;
-        recap += `Tapez :\n- *1* pour confirmer la création\n- *0* pour revenir au menu principal`;
+        recap += `───────────────`;
         return recap;
     }
 }
