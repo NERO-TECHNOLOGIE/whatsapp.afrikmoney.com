@@ -2,6 +2,7 @@ import {
     makeWASocket,
     DisconnectReason,
     fetchLatestBaileysVersion,
+    fetchLatestWaWebVersion,
     makeCacheableSignalKeyStore,
     Browsers
 } from '@itsliaaa/baileys';
@@ -31,7 +32,7 @@ const NO_RECONNECT_CODES = new Set([
 // remote lookup below fails. Baileys rejects a stale version with a 405
 // "client_too_old" disconnect on every connection attempt (QR and pairing
 // code alike), so this must track reality, not just compile.
-const FALLBACK_WA_VERSION = [2, 3000, 1043857760];
+const FALLBACK_WA_VERSION = [2, 3000, 1056665813]; // checked 2026-12-01
 
 // Cache Baileys version — fetched once, reused on reconnects.
 // The @itsliaaa/baileys fork's own version-lookup repo (fetchLatestBaileysVersion)
@@ -49,6 +50,20 @@ async function fetchWhiskeySocketsVersion() {
 }
 async function getWAVersion() {
     if (!_waVersion) {
+        // 1. Read straight from web.whatsapp.com (its service worker carries the live revision).
+        // Both GitHub lookups lagged again on 2026-12-01 (still 2.3000.1043857760 while WhatsApp
+        // required 2.3000.1056665813): every connection looped on 405 and no QR could be shown.
+        try {
+            const { version } = await fetchLatestWaWebVersion({});
+            if (Array.isArray(version) && version.length === 3) {
+                _waVersion = version;
+                console.log(`[Manager] WA version cached (web.whatsapp.com): ${_waVersion.join('.')}`);
+                return _waVersion;
+            }
+        } catch (err) {
+            console.warn(`[Manager] web.whatsapp.com version lookup failed (${err.message}), falling back…`);
+        }
+
         try {
             _waVersion = await fetchWhiskeySocketsVersion();
             console.log(`[Manager] WA version cached (WhiskeySockets): ${_waVersion.join('.')}`);
@@ -229,6 +244,9 @@ class InstanceManager {
 
                 instanceData.ready = false;
                 instanceData.status = 'disconnected';
+
+                // 405 = WhatsApp rejects our client version: forget it so the next attempt fetches the live one.
+                if (statusCode === 405) _waVersion = null;
 
                 // --- Cases that must NOT reconnect ---
                 if (NO_RECONNECT_CODES.has(statusCode)) {
