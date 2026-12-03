@@ -178,9 +178,13 @@ class InstanceManager {
         if (!instanceData) return; // Instance was stopped before timer fired
 
         // Close old socket cleanly — stops keep-alive timers from the previous connection
+        // Detach first: closing it emits a 'close' that its own listener would
+        // otherwise treat as a disconnect and schedule a second, competing reconnect.
         if (instanceData.sock) {
-            try { instanceData.sock.ws?.close(); } catch { /* ignore */ }
+            const oldSock = instanceData.sock;
             instanceData.sock = null;
+            try { oldSock.ev.removeAllListeners('connection.update'); } catch { /* ignore */ }
+            try { oldSock.end(undefined); } catch { /* ignore */ }
         }
 
         const { state, saveCreds, clearSession } = useSQLiteAuthState(id);
@@ -229,6 +233,8 @@ class InstanceManager {
         }
 
         sock.ev.on('connection.update', (update) => {
+            // Ignore events from a socket that has since been replaced.
+            if (instanceData.sock !== sock) return;
             const { connection, lastDisconnect, qr } = update;
 
             if (qr && !wantsPairingCode) {
@@ -386,8 +392,10 @@ class InstanceManager {
 
         const instance = this.instances.get(id);
         if (instance) {
-            if (instance.sock) {
-                try { instance.sock.ws?.close(); } catch { /* ignore */ }
+            const sock = instance.sock;
+            instance.sock = null; // its 'close' event is then ignored instead of scheduling a reconnect
+            if (sock) {
+                try { sock.end(undefined); } catch { /* ignore */ }
             }
             this.instances.delete(id);
             return true;

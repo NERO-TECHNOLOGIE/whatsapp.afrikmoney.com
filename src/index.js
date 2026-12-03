@@ -15,6 +15,10 @@ dotenv.config();
 const app = express();
 const port = process.env.BOT_BAILEYS_PORT || 3001;
 
+// Behind Coolify's reverse proxy (one hop): read the client IP from X-Forwarded-For,
+// otherwise every request appears to come from the proxy and shares one rate-limit bucket.
+app.set('trust proxy', 1);
+
 app.use(cors());
 app.use(express.json());
 app.use(globalLimiter);
