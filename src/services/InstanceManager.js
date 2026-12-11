@@ -25,7 +25,11 @@ const NO_RECONNECT_CODES = new Set([
     DisconnectReason.loggedOut,        // 401 — session revoked
     DisconnectReason.forbidden,        // 403 — account banned/restricted
     DisconnectReason.connectionReplaced, // 440 — another device took the session
-    DisconnectReason.badSession,       // 500 — corrupted session, need new QR
+    // Not 500 (badSession): Baileys reports ANY stream:error it doesn't recognise as 500
+    // — e.g. a stray <ack class="status" type="media"/> — so it is not proof of a corrupted
+    // session. Clearing on it wiped a working link (2026-12-05 and 2026-12-11) and forced a
+    // new QR scan. It now reconnects with backoff; a truly broken session ends at the
+    // circuit breaker with its credentials kept, and an admin logout can clear it.
 ]);
 
 // Last known-good WA-Web version (checked 2026-10-21) — used only if every
@@ -262,11 +266,6 @@ class InstanceManager {
                     } else if (statusCode === DisconnectReason.connectionReplaced) {
                         console.warn(`[Instance ${id}] Session taken by another device (440) — not reconnecting to avoid ban.`);
                         instanceData.status = 'replaced';
-                    } else if (statusCode === DisconnectReason.badSession) {
-                        console.warn(`[Instance ${id}] Corrupted session (500) — clearing and stopping.`);
-                        clearSession();
-                        this.instances.delete(id);
-                        this._reconnectAttempts.delete(id);
                     } else {
                         // loggedOut (401)
                         console.log(`[Instance ${id}] Logged out — clearing session.`);
@@ -300,7 +299,8 @@ class InstanceManager {
                 const jitter = base * 0.2 * (Math.random() * 2 - 1);
                 const delay = Math.round(base + jitter);
 
-                console.log(`[Instance ${id}] Reconnect ${attempts}/${RECONNECT_MAX_ATTEMPTS} in ${(delay / 1000).toFixed(1)}s (code: ${statusCode})…`);
+                const reason = lastDisconnect?.error?.message;
+                console.log(`[Instance ${id}] Reconnect ${attempts}/${RECONNECT_MAX_ATTEMPTS} in ${(delay / 1000).toFixed(1)}s (code: ${statusCode}${reason ? `, ${reason}` : ''})…`);
                 instanceData.status = `reconnecting_${attempts}`;
 
                 const timer = setTimeout(() => {
