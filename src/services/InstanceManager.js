@@ -15,10 +15,15 @@ const logger = pino({ level: process.env.LOG_LEVEL || 'warn' });
 
 const RECONNECT_BASE_DELAY_MS = 3000;
 const RECONNECT_MAX_DELAY_MS  = 120000; // 2 min cap
-const RECONNECT_MAX_ATTEMPTS  = 8;      // Circuit breaker: give up after 8 failures (~6 min total)
+const RECONNECT_MAX_ATTEMPTS  = 8;      // Fast retries (~6 min total) before slowing down
+// After the fast retries, keep trying at this pace instead of giving up: a network outage
+// on the server (2026-12-14, ~10 min of 408 "Connection was lost") otherwise left the bot
+// offline until someone called /instances/init by hand.
+const RECONNECT_SLOW_DELAY_MS = 15 * 60 * 1000;
 
 // Statuts d'une instance qui ne progresse plus d'elle-même : un init la relance.
-const STUCK_STATUSES = new Set(['failed', 'banned', 'replaced', 'disconnected']);
+// 'reconnecting_slow' too: an init then retries now instead of waiting up to 15 min for the next try.
+const STUCK_STATUSES = new Set(['failed', 'banned', 'replaced', 'disconnected', 'reconnecting_slow']);
 
 // Codes that must NOT trigger a reconnect — reconnecting makes things worse
 const NO_RECONNECT_CODES = new Set([
@@ -283,25 +288,26 @@ class InstanceManager {
                     return;
                 }
 
-                // --- Default: reconnect with exponential backoff + circuit breaker ---
+                // --- Default: reconnect with exponential backoff, then slow retries ---
                 const attempts = (this._reconnectAttempts.get(id) || 0) + 1;
                 this._reconnectAttempts.set(id, attempts);
-
-                if (attempts > RECONNECT_MAX_ATTEMPTS) {
-                    console.error(`[Instance ${id}] ⛔ Circuit breaker tripped after ${attempts - 1} attempts — stopping reconnection to protect the account. Call POST /instances/init/${id} to retry manually.`);
-                    instanceData.status = 'failed';
-                    this._reconnectAttempts.delete(id);
-                    return;
-                }
-
-                // Exponential backoff with ±20% jitter to avoid thundering herd
-                const base = Math.min(RECONNECT_BASE_DELAY_MS * 2 ** (attempts - 1), RECONNECT_MAX_DELAY_MS);
-                const jitter = base * 0.2 * (Math.random() * 2 - 1);
-                const delay = Math.round(base + jitter);
-
                 const reason = lastDisconnect?.error?.message;
-                console.log(`[Instance ${id}] Reconnect ${attempts}/${RECONNECT_MAX_ATTEMPTS} in ${(delay / 1000).toFixed(1)}s (code: ${statusCode}${reason ? `, ${reason}` : ''})…`);
-                instanceData.status = `reconnecting_${attempts}`;
+                const cause = `code: ${statusCode}${reason ? `, ${reason}` : ''}`;
+
+                let delay;
+                if (attempts > RECONNECT_MAX_ATTEMPTS) {
+                    // Never give up on a transient error: retry every few minutes until it comes back.
+                    delay = Math.round(RECONNECT_SLOW_DELAY_MS * (0.8 + Math.random() * 0.4));
+                    console.warn(`[Instance ${id}] Still offline after ${attempts - 1} attempts — retrying in ${Math.round(delay / 60000)} min (${cause}).`);
+                    instanceData.status = 'reconnecting_slow';
+                } else {
+                    // Exponential backoff with ±20% jitter to avoid thundering herd
+                    const base = Math.min(RECONNECT_BASE_DELAY_MS * 2 ** (attempts - 1), RECONNECT_MAX_DELAY_MS);
+                    const jitter = base * 0.2 * (Math.random() * 2 - 1);
+                    delay = Math.round(base + jitter);
+                    console.log(`[Instance ${id}] Reconnect ${attempts}/${RECONNECT_MAX_ATTEMPTS} in ${(delay / 1000).toFixed(1)}s (${cause})…`);
+                    instanceData.status = `reconnecting_${attempts}`;
+                }
 
                 const timer = setTimeout(() => {
                     this._reconnectTimers.delete(id);
@@ -324,6 +330,11 @@ class InstanceManager {
         sock.ev.on('messages.upsert', async m => {
             if (m.type === 'notify') {
                 for (const msg of m.messages) {
+                    const jid = msg.key.remoteJid || '';
+                    // Statuses, broadcasts and channels are never handled: skip them here so the
+                    // queue doesn't send read receipts for them either (it marks messages as read
+                    // before the router, which already ignored them).
+                    if (jid === 'status@broadcast' || jid.endsWith('@broadcast') || jid.endsWith('@newsletter')) continue;
                     if (!msg.key.fromMe && !msg.message?.protocolMessage) {
                         try {
                             await queueService.processMessage(id, sock, msg);
